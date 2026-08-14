@@ -1,23 +1,88 @@
-import streamlit as st
-from main import get_response
+from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+import json
+import os
 
-st.set_page_config(page_title="Air India Assistant", layout="wide")
+# ─────────────────────────────────────────────
+# Load .env if present (local dev)
+# ─────────────────────────────────────────────
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
-st.title("✈️ Air India Chat Assistant")
-st.markdown("Ask any question about Air India based on the provided documents.")
+PORT = int(os.environ.get("PORT", 8000))
 
-st# Input field
-question = st.text_input("Enter your question:")
+# ─────────────────────────────────────────────
+# Import the RAG core
+# ─────────────────────────────────────────────
+from main import get_response, vector_store
 
-# When the user submits a question
-if st.button("Ask"):
-    if question.strip() == "":
-        st.warning("Please enter a question.")
-    else:
-        with st.spinner("Generating answer..."):
-            try:
-                result = get_response(question)
-                st.markdown("### 📄 Answer")
-                st.write(result['output']['message']['content'][0]['text'])
-            except Exception as e:
-                st.error(f"An error occurred: {e}")
+app = FastAPI(title="Air India RAG Chatbot API", version="1.0.0")
+
+# ─────────────────────────────────────────────
+# Serve the static frontend
+# ─────────────────────────────────────────────
+app.mount("/static", StaticFiles(directory="static"), name="static")
+
+
+@app.get("/", response_class=FileResponse)
+async def serve_frontend():
+    return FileResponse("static/index.html")
+
+
+# ─────────────────────────────────────────────
+# Health check
+# ─────────────────────────────────────────────
+@app.get("/health")
+async def health():
+    return {"status": "ok", "model": "eu.amazon.nova-pro-v1:0"}
+
+
+# ─────────────────────────────────────────────
+# Chat endpoint
+# ─────────────────────────────────────────────
+class ChatRequest(BaseModel):
+    question: str
+
+
+class Source(BaseModel):
+    content: str
+    page: int | None = None
+    source: str | None = None
+
+
+class ChatResponse(BaseModel):
+    answer: str
+    sources: list[Source]
+
+
+@app.post("/chat", response_model=ChatResponse)
+async def chat(req: ChatRequest):
+    question = req.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+
+    try:
+        # Retrieve relevant docs from vector store for source display
+        docs = vector_store.similarity_search(question, k=3)
+        sources = []
+        for doc in docs:
+            meta = doc.metadata or {}
+            sources.append(Source(
+                content=doc.page_content[:300],
+                page=meta.get("page"),
+                source=meta.get("source", "Air India Document"),
+            ))
+
+        # Get the LLM response
+        result = get_response(question)
+        answer = result["output"]["message"]["content"][0]["text"]
+
+        return ChatResponse(answer=answer, sources=sources)
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

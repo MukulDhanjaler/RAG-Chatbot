@@ -1,0 +1,22 @@
+# Git — exclude from Docker image
+.git
+.gitattributes
+.env
+.env.example
+
+# Python cache
+__pycache__
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# Raw PDFs — not needed; knowledge is baked into ChromaDB
+AirIndia/
+
+# Test files
+test.py
+
+# Local dev artifacts
+*.log
+.DS_Store
