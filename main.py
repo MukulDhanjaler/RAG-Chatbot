@@ -1,131 +1,116 @@
-import json
 import os
 from uuid import uuid4
 
-import boto3
-import tiktoken
+from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 from langchain_chroma import Chroma
 from langchain_community.document_loaders import PyPDFDirectoryLoader
 from langchain_core.embeddings import Embeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_REGION = os.environ.get("AWS_DEFAULT_REGION", "eu-west-3")
+PDF_DIR = os.path.join(BASE_DIR, "AirIndia")
 VECTORSTORE_DIR = os.path.join(BASE_DIR, "chroma_vectorestore")
-
-# Uncomment for first time to load the documents and create a vector store
-# loader = PyPDFDirectoryLoader("AirIndia", glob="**/*.pdf",)
-# documents = loader.load()
-# print(len(documents))
-
-# text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
-# texts = text_splitter.split_documents(documents)
-# print(len(texts))
+COLLECTION_NAME = "airindia_docs"
+MODEL_ID = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 
 
-class AmazonTitanEmbedding(Embeddings):
-    def __init__(self, region_name=None, model_id="amazon.titan-embed-text-v2:0"):
-        resolved_region = region_name or os.environ.get("AWS_DEFAULT_REGION", "eu-west-3")
-        self.client = boto3.client("bedrock-runtime", region_name=resolved_region)
-        self.model_id = model_id
-        self.max_tokens = 8000
-        self._tokenizer = None
+class ChromaDefaultEmbeddings(Embeddings):
+    """Local ONNX MiniLM embeddings bundled with ChromaDB (no API key required)."""
+
+    def __init__(self):
+        self._ef = None
 
     @property
-    def tokenizer(self):
-        if self._tokenizer is None:
-            self._tokenizer = tiktoken.get_encoding("cl100k_base")
-        return self._tokenizer
-
-    def _safe_truncate(self, text: str) -> str:
-        tokens = self.tokenizer.encode(text)
-        if len(tokens) > self.max_tokens:
-            tokens = tokens[:self.max_tokens]
-        return self.tokenizer.decode(tokens)
-
-    def embed_query(self, text: str) -> list:
-        safe_text = self._safe_truncate(text)
-        request = json.dumps({"inputText": safe_text})
-        response = self.client.invoke_model(modelId=self.model_id, body=request)
-        return json.loads(response["body"].read())["embedding"]
+    def ef(self):
+        if self._ef is None:
+            self._ef = DefaultEmbeddingFunction()
+        return self._ef
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        embeddings = []
-        for i, text in enumerate(texts):
-            try:
-                safe_text = self._safe_truncate(text)
-                embedding = self.embed_query(safe_text)
-                embeddings.append(embedding)
-            except Exception as e:
-                print(f"[Warning] Skipping text #{i} due to error: {e}")
-        return embeddings
+        if not texts:
+            return []
+        return [[float(x) for x in vec] for vec in self.ef(texts)]
+
+    def embed_query(self, text: str) -> list[float]:
+        return [float(x) for x in self.ef([text])[0]]
 
 
-embeddings = AmazonTitanEmbedding()
-
+embeddings = ChromaDefaultEmbeddings()
 
 vector_store = Chroma(
-    collection_name="example_collection",
+    collection_name=COLLECTION_NAME,
     embedding_function=embeddings,
     persist_directory=VECTORSTORE_DIR,
 )
 
-# Uncomment for first time to load the documents and create a vector store
-# uuids = [str(uuid4()) for _ in range(len(texts))]
-# vector_store.add_documents(documents=texts, ids=uuids)
+
+def populate_vector_store(batch_size: int = 100) -> int:
+    """Load PDFs from AirIndia/ and index them into ChromaDB."""
+    if not os.path.isdir(PDF_DIR):
+        raise FileNotFoundError(f"PDF directory not found: {PDF_DIR}")
+
+    loader = PyPDFDirectoryLoader(PDF_DIR, glob="**/*.pdf")
+    documents = loader.load()
+    text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
+    texts = text_splitter.split_documents(documents)
+
+    for start in range(0, len(texts), batch_size):
+        batch = texts[start : start + batch_size]
+        ids = [str(uuid4()) for _ in batch]
+        vector_store.add_documents(documents=batch, ids=ids)
+
+    return len(texts)
 
 
-client = boto3.client("bedrock-runtime", region_name=DEFAULT_REGION)
-MODEL_ID = "eu.amazon.nova-pro-v1:0"
+def ensure_vector_store() -> None:
+    """Populate the vector store automatically if it is empty."""
+    if vector_store._collection.count() == 0:
+        populate_vector_store()
 
 
-prompt= """
-You are a helpful assistant. Use the following context to answer the user's question.
-The context is a collection of documents that may contain relevant information about Air India, its operations, policies, and other related topics.
-Context:
-{context}
+def get_response(question: str, docs=None) -> str:
+    """Retrieve relevant chunks and generate an answer with Google Gemini."""
+    from google import genai
+    from google.genai import types
 
-User's Question:
-{question}
-"""
+    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    if not api_key:
+        raise ValueError(
+            "GEMINI_API_KEY is not set. Add it in Streamlit Secrets (free key at https://aistudio.google.com/apikey)."
+        )
 
-def get_response(question, docs=None):
-    docs_from_vector_store = docs if docs is not None else vector_store.similarity_search(question, k=3)
-    
-    prompt= f"""
-    You are a helpful assistant. Use the following context to answer the user's question.
-    The context is a collection of documents that may contain relevant information about Air India, its operations, policies, and other related topics.
-    Context:
-    {docs_from_vector_store}
+    ensure_vector_store()
+    docs_from_vector_store = (
+        docs if docs is not None else vector_store.similarity_search(question, k=3)
+    )
 
-    User's Question:
-    {question}
-    """
-    ige_message_list = [
-                {
-                    "role": "user",
-                    "content": [
-                        {"text":prompt}
-                    ],
-                }
-            ]
+    context_parts = []
+    for doc in docs_from_vector_store:
+        source_name = os.path.basename(doc.metadata.get("source", "Document"))
+        page = doc.metadata.get("page")
+        page_str = f", Page {int(page) + 1}" if page is not None else ""
+        context_parts.append(f"[Source: {source_name}{page_str}]\n{doc.page_content}")
+    context = "\n\n---\n\n".join(context_parts)
 
-    ige_inf_params = {"maxTokens": 300, "topP": 0.1, "topK": 20, "temperature": 0}
-    ige_native_request = {
-                "schemaVersion": "messages-v1",
-                "messages": ige_message_list,
-                "system": [{
-                    "text": "You are a helpful assistant"
-                }],
-                "inferenceConfig": ige_inf_params,
-            }
+    prompt = (
+        "Use the following context from official Air India documents to answer the user's question.\n"
+        "If the context does not contain the answer, say so clearly.\n\n"
+        f"Context:\n{context}\n\n"
+        f"User's Question:\n{question}"
+    )
 
-            # Call the model
-    response = client.invoke_model(modelId=MODEL_ID, body=json.dumps(ige_native_request))
-    result = json.loads(response["body"].read())
-    # print(result)
-    return result
-    
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model=MODEL_ID,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            system_instruction="You are a helpful Air India knowledge assistant.",
+            temperature=0.2,
+            max_output_tokens=600,
+        ),
+    )
+    return response.text or "I couldn't generate a response. Please try again."
+
+
 if __name__ == "__main__":
-    ans = get_response("What is the current status of Air India?")
-    print(ans['output']['message']['content'][0]['text'])
+    print(get_response("What is the current status of Air India?"))

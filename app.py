@@ -14,17 +14,17 @@ st.set_page_config(
 load_dotenv()
 
 try:
-    for secret_key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_DEFAULT_REGION"):
+    for secret_key in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL"):
         if secret_key in st.secrets:
             os.environ[secret_key] = str(st.secrets[secret_key])
 except Exception:
     pass
 
-os.environ.setdefault("AWS_DEFAULT_REGION", "eu-west-3")
 
 @st.cache_resource
 def load_rag():
-    from main import get_response, vector_store
+    from main import ensure_vector_store, get_response, vector_store
+    ensure_vector_store()
     return get_response, vector_store
 
 get_response, vector_store = load_rag()
@@ -167,9 +167,9 @@ with st.sidebar:
         "- Air India History"
     )
     st.markdown("---")
-    st.caption("Powered by Amazon Nova Pro · ChromaDB")
-    if not (os.environ.get("AWS_ACCESS_KEY_ID") and os.environ.get("AWS_SECRET_ACCESS_KEY")):
-        st.warning("AWS credentials not configured. Add `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in Streamlit Secrets.")
+    st.caption("Powered by Google Gemini 2.5 Flash · ChromaDB")
+    if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
+        st.warning("Gemini API key not configured. Add `GEMINI_API_KEY` in Streamlit Secrets (free at aistudio.google.com).")
 
 
 # ── Page header ───────────────────────────────────────────────────────────────
@@ -185,7 +185,7 @@ st.markdown("""
       Air India Knowledge Assistant
     </h2>
     <p style="margin:0;font-size:0.82rem;color:hsl(225,15%,50%);">
-      Retrieval-Augmented Generation · Amazon Nova Pro
+      Retrieval-Augmented Generation · Google Gemini 2.5 Flash
     </p>
   </div>
 </div>
@@ -271,8 +271,7 @@ if question := (pending_prompt or chat_input_prompt):
                 ]
 
                 # Get LLM answer
-                result = get_response(question, docs=docs)
-                answer = result["output"]["message"]["content"][0]["text"]
+                answer = get_response(question, docs=docs)
 
                 st.markdown(answer)
                 render_sources(sources)
