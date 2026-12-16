@@ -1,11 +1,17 @@
-from langchain_community.document_loaders import PyPDFDirectoryLoader
-import boto3
 import json
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain.embeddings.base import Embeddings
+import os
+from uuid import uuid4
+
+import boto3
 import tiktoken
 from langchain_chroma import Chroma
-from uuid import uuid4
+from langchain_community.document_loaders import PyPDFDirectoryLoader
+from langchain_core.embeddings import Embeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_REGION = os.environ.get("AWS_DEFAULT_REGION", "eu-west-3")
+VECTORSTORE_DIR = os.path.join(BASE_DIR, "chroma_vectorestore")
 
 # Uncomment for first time to load the documents and create a vector store
 # loader = PyPDFDirectoryLoader("AirIndia", glob="**/*.pdf",)
@@ -18,11 +24,18 @@ from uuid import uuid4
 
 
 class AmazonTitanEmbedding(Embeddings):
-    def __init__(self, region_name="eu-west-3", model_id="amazon.titan-embed-text-v2:0"):
-        self.client = boto3.client("bedrock-runtime", region_name=region_name)
+    def __init__(self, region_name=None, model_id="amazon.titan-embed-text-v2:0"):
+        resolved_region = region_name or os.environ.get("AWS_DEFAULT_REGION", "eu-west-3")
+        self.client = boto3.client("bedrock-runtime", region_name=resolved_region)
         self.model_id = model_id
         self.max_tokens = 8000
-        self.tokenizer = tiktoken.get_encoding("cl100k_base")
+        self._tokenizer = None
+
+    @property
+    def tokenizer(self):
+        if self._tokenizer is None:
+            self._tokenizer = tiktoken.get_encoding("cl100k_base")
+        return self._tokenizer
 
     def _safe_truncate(self, text: str) -> str:
         tokens = self.tokenizer.encode(text)
@@ -46,15 +59,15 @@ class AmazonTitanEmbedding(Embeddings):
             except Exception as e:
                 print(f"[Warning] Skipping text #{i} due to error: {e}")
         return embeddings
-    
-    
+
+
 embeddings = AmazonTitanEmbedding()
 
 
 vector_store = Chroma(
     collection_name="example_collection",
     embedding_function=embeddings,
-    persist_directory="./chroma_vectorestore",
+    persist_directory=VECTORSTORE_DIR,
 )
 
 # Uncomment for first time to load the documents and create a vector store
@@ -62,8 +75,7 @@ vector_store = Chroma(
 # vector_store.add_documents(documents=texts, ids=uuids)
 
 
-
-client = boto3.client("bedrock-runtime", region_name="eu-west-3")
+client = boto3.client("bedrock-runtime", region_name=DEFAULT_REGION)
 MODEL_ID = "eu.amazon.nova-pro-v1:0"
 
 
@@ -77,9 +89,8 @@ User's Question:
 {question}
 """
 
-def get_response(question):
-    
-    docs_from_vector_store = vector_store.similarity_search(question,k=3)
+def get_response(question, docs=None):
+    docs_from_vector_store = docs if docs is not None else vector_store.similarity_search(question, k=3)
     
     prompt= f"""
     You are a helpful assistant. Use the following context to answer the user's question.
