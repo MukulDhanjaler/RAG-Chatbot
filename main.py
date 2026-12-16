@@ -11,7 +11,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PDF_DIR = os.path.join(BASE_DIR, "AirIndia")
 VECTORSTORE_DIR = os.path.join(BASE_DIR, "chroma_vectorestore")
 COLLECTION_NAME = "airindia_docs"
-MODEL_ID = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+MODEL_ID = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 
 class ChromaDefaultEmbeddings(Embeddings):

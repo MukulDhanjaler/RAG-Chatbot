@@ -1,6 +1,6 @@
 # ✈️ Air India RAG Chatbot
 
-A **Retrieval-Augmented Generation (RAG)** chatbot built around Air India documents, powered by **Google Gemini 2.5 Flash** and **ChromaDB** (with local ONNX embeddings).
+A **Retrieval-Augmented Generation (RAG)** chatbot built around Air India documents, powered by **Google Gemini 3.5 Flash-Lite** and **ChromaDB** (with local ONNX embeddings).
 
 ---
 
@@ -9,7 +9,7 @@ A **Retrieval-Augmented Generation (RAG)** chatbot built around Air India docume
 ```
 Browser → Streamlit (app.py) → main.py (RAG)
                                   ├── ChromaDB (local ONNX MiniLM embeddings)
-                                  └── Google Gemini 2.5 Flash (generation)
+                                  └── Google Gemini 3.5 Flash-Lite (generation)
 ```
 
 ---

@@ -167,7 +167,7 @@ with st.sidebar:
         "- Air India History"
     )
     st.markdown("---")
-    st.caption("Powered by Google Gemini 2.5 Flash · ChromaDB")
+    st.caption("Powered by Google Gemini 3.5 Flash-Lite · ChromaDB")
     if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
         st.warning("Gemini API key not configured. Add `GEMINI_API_KEY` in Streamlit Secrets (free at aistudio.google.com).")
 
@@ -185,7 +185,7 @@ st.markdown("""
       Air India Knowledge Assistant
     </h2>
     <p style="margin:0;font-size:0.82rem;color:hsl(225,15%,50%);">
-      Retrieval-Augmented Generation · Google Gemini 2.5 Flash
+      Retrieval-Augmented Generation · Google Gemini 3.5 Flash-Lite
     </p>
   </div>
 </div>
